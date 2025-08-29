@@ -1,0 +1,14 @@
+genio_oss:
+  target: dev
+  outputs:
+    dev:
+      type: trino
+      method: none
+      user: "{{ env_var('TRINO_USER', 'trino') }}"
+      password: "{{ env_var('TRINO_PASSWORD', '') }}"
+      host: trino
+      port: 8080
+      http_scheme: http
+      database: iceberg
+      schema: silver
+      threads: 4

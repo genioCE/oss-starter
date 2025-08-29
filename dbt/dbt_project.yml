@@ -1,0 +1,12 @@
+name: "genio_oss"
+version: "1.0.0"
+config-version: 2
+profile: "genio_oss"
+model-paths: ["models"]
+models:
+  genio_oss:
+    +materialized: table
+    staging:
+      +schema: silver
+    marts:
+      +schema: gold

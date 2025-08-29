@@ -1,0 +1,9 @@
+version: 2
+models:
+  - name: well_tests
+    description: Cleaned CDC landing of well tests
+    columns:
+      - name: well_id
+        tests: [not_null]
+      - name: dt
+        tests: [not_null]

@@ -1,0 +1,2 @@
+well_id,dt,oil_rate,gas_rate,water_rate,tubing_pressure,casing_pressure
+WELL-1,2025-08-01T00:00:00Z,120,500,80,1600,2200

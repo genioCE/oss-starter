@@ -1,0 +1,153 @@
+version: "3.9"
+services:
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    env_file: .env
+    command: server /data --console-address ":9001"
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [ "minio-data:/data" ]
+
+  createbuckets:
+    image: minio/mc:latest
+    container_name: minio-mc
+    depends_on: [ minio ]
+    env_file: .env
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $MINIO_ROOT_USER $MINIO_ROOT_PASSWORD &&
+      mc mb -p local/$S3_BUCKET_RAW || true &&
+      mc mb -p local/$S3_BUCKET_BRONZE || true &&
+      mc mb -p local/$S3_BUCKET_SILVER || true &&
+      mc mb -p local/$S3_BUCKET_GOLD || true
+      "
+
+  postgres:
+    image: debezium/postgres:16
+    container_name: pg-source
+    env_file: .env
+    environment:
+      - POSTGRES_USER=${PG_USER}
+      - POSTGRES_PASSWORD=${PG_PASSWORD}
+      - POSTGRES_DB=${PG_DB}
+    ports: ["5432:5432"]
+    volumes:
+      - ./sql/source_init.sql:/docker-entrypoint-initdb.d/source_init.sql
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:latest
+    container_name: redpanda
+    command:
+      - redpanda start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 512M
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - 0.0.0.0:9092
+      - --advertise-kafka-addr
+      - redpanda:9092
+    ports: ["9092:9092", "9644:9644"]
+
+  redpanda-console:
+    image: redpandadata/console:latest
+    container_name: redpanda-console
+    environment: [ "KAFKA_BROKERS=redpanda:9092" ]
+    ports: ["8080:8080"]
+    depends_on: [ redpanda ]
+
+  connect:
+    build: ./docker/connect
+    container_name: connect
+    env_file: .env
+    environment:
+      - BOOTSTRAP_SERVERS=${BOOTSTRAP_SERVERS}
+      - GROUP_ID=1
+      - CONFIG_STORAGE_TOPIC=_connect_configs
+      - OFFSET_STORAGE_TOPIC=_connect_offsets
+      - STATUS_STORAGE_TOPIC=_connect_status
+      - CONNECT_REST_ADVERTISED_HOST_NAME=connect
+      - CONNECT_PLUGIN_PATH=/kafka/connect/plugins
+      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD}
+      - S3_ENDPOINT=http://minio:9000
+    ports: ["8083:8083"]
+    depends_on: [ redpanda, postgres, minio, createbuckets ]
+
+  nessie:
+    image: ghcr.io/projectnessie/nessie:latest
+    container_name: nessie
+    ports: ["19120:19120"]
+
+  trino:
+    image: trinodb/trino:latest
+    container_name: trino
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog
+    ports: ["8081:8080"]
+    depends_on: [ nessie, minio ]
+
+  airflow-db:
+    image: postgres:14
+    container_name: airflow-db
+    environment:
+      - POSTGRES_DB=airflow
+      - POSTGRES_USER=airflow
+      - POSTGRES_PASSWORD=airflow
+
+  airflow:
+    build: ./docker/airflow
+    container_name: airflow
+    env_file: .env
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - OPENLINEAGE_URL=${OPENLINEAGE_URL}
+      - OPENLINEAGE_NAMESPACE=${OPENLINEAGE_NAMESPACE}
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      - S3_ENDPOINT=http://minio:9000
+    ports: ["8082:8080"]
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/airflow/dbt
+      - ./ge:/opt/airflow/ge
+    depends_on: [ airflow-db, trino, minio, nessie ]
+
+  marquez-db:
+    image: postgres:14
+    container_name: marquez-db
+    environment:
+      - POSTGRES_DB=marquez
+      - POSTGRES_USER=marquez
+      - POSTGRES_PASSWORD=marquez
+
+  marquez:
+    image: quay.io/marquezproject/marquez:latest
+    container_name: marquez
+    environment:
+      - MARQUEZ_DB_HOST=marquez-db
+      - MARQUEZ_DB_PORT=5432
+      - MARQUEZ_DB_NAME=marquez
+      - MARQUEZ_DB_USER=marquez
+      - MARQUEZ_DB_PASSWORD=marquez
+    ports: ["5000:5000"]
+    depends_on: [ marquez-db ]
+
+  sftp:
+    image: atmoz/sftp:latest
+    container_name: sftp
+    command: "${SFTP_USER}:${SFTP_PASS}:1001:1001:upload"
+    ports: ["2222:22"]
+    volumes:
+      - ./sftp/upload:/home/${SFTP_USER}/upload
+
+volumes:
+  minio-data:

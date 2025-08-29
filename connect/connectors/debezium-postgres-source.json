@@ -1,0 +1,19 @@
+{
+  "name": "debezium-postgres-source",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "${env:PG_USER}",
+    "database.password": "${env:PG_PASSWORD}",
+    "database.dbname": "${env:PG_DB}",
+    "database.server.name": "pg",
+    "slot.name": "debezium",
+    "publication.autocreate.mode": "filtered",
+    "tombstones.on.delete": "false",
+    "include.schema.changes": "false",
+    "topic.prefix": "cdc",
+    "table.include.list": "public.well_tests",
+    "plugin.name": "pgoutput"
+  }
+}
